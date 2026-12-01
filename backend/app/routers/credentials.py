@@ -14,6 +14,7 @@ from app.schemas import (
     CredentialUpdate,
     CreditCreate,
     CreditOut,
+    CreditRedeemRequest,
     CreditUpdate,
 )
 from app.security import decrypt_secret, encrypt_secret, mask_access_key
@@ -24,10 +25,27 @@ from app.services.credits import (
     invalidate_monthly_cost,
     monthly_cost_by_account,
     monthly_forecast,
+    redeem_credit,
     sync_user_credits,
 )
 
 router = APIRouter(prefix="/credentials", tags=["credentials"])
+
+
+def _redeem_error_message(message: str) -> str:
+    """把 AWS 兑换接口的常见错误翻成可操作的中文提示。"""
+    lower = message.lower()
+    if "accessdenied" in lower or "access denied" in lower or "not authorized" in lower:
+        return "AWS 拒绝访问：当前凭证缺少 billing:RedeemCredits 权限（或该账号未激活 IAM 账单访问）"
+    if "already" in lower and ("redeem" in lower or "used" in lower):
+        return "该兑换码已经被使用过"
+    if "expire" in lower:
+        return "该兑换码已过期"
+    if "eligib" in lower:
+        return "当前 AWS 账号不满足该兑换码的资格条件"
+    if "invalid" in lower or "not found" in lower or "does not exist" in lower:
+        return "兑换码无效或不存在"
+    return message
 
 
 def _credit_out(
@@ -269,7 +287,58 @@ def sync_credits(
     return result
 
 
-@router.post("/credits", response_model=CreditOut, status_code=201)
+@router.post("/credits/redeem")
+def redeem_credits(
+    body: CreditRedeemRequest,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict:
+    """用 AWS 促销码兑换抵扣券，兑换后立即尝试同步该账号的券列表。"""
+    cred = next((c for c in user.credentials if c.id == body.credential_id), None)
+    if cred is None:
+        raise HTTPException(status_code=404, detail="凭证不存在")
+    promo = body.promo_code.strip()
+    if not promo:
+        raise HTTPException(status_code=400, detail="请输入兑换码")
+    masked = f"{promo[:4]}***" if len(promo) > 4 else "***"
+    try:
+        ak = decrypt_secret(cred.access_key_id_enc)
+        sk = decrypt_secret(cred.secret_access_key_enc)
+        redeem_credit(ak, sk, promo)
+    except Exception as exc:  # noqa: BLE001
+        db.add(
+            OperationLog(
+                user_id=user.id,
+                action="redeem_credit",
+                status="failed",
+                message=f"credential={cred.id}, code={masked}, error={exc}",
+            )
+        )
+        db.commit()
+        raise HTTPException(status_code=400, detail=_redeem_error_message(str(exc))) from exc
+
+    # 兑换成功时 AWS 可能尚未入账；同步失败或暂时查不到都不影响兑换结果。
+    try:
+        result = sync_user_credits(db, user, cred.id)
+    except Exception as exc:  # noqa: BLE001
+        result = {"synced": 0, "errors": [{"error": str(exc)}]}
+    db.add(
+        OperationLog(
+            user_id=user.id,
+            action="redeem_credit",
+            status="success",
+            message=f"credential={cred.id}, code={masked}, synced={result.get('synced', 0)}",
+        )
+    )
+    db.commit()
+    return {
+        "message": "兑换成功",
+        "synced": result.get("synced", 0),
+        "errors": result.get("errors", []),
+    }
+
+
+
 def create_credit(
     body: CreditCreate,
     user: User = Depends(get_current_user),

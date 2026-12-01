@@ -1,4 +1,5 @@
 import { Alert, Button, Card, DatePicker, Form, Input, InputNumber, Modal, Popconfirm, Select, Space, Switch, Table, Tag, Tooltip, Typography, message } from 'antd'
+import { GiftOutlined } from '@ant-design/icons'
 import { useEffect, useState } from 'react'
 import dayjs from 'dayjs'
 import api, { CredentialItem, CredentialOut, Credit, clearGetCache, cachedGet, getErrorMessage } from '../api/client'
@@ -32,6 +33,9 @@ export default function CreditsPage() {
   const [showUsed, setShowUsed] = useState(false)
   const [modal, setModal] = useState<Credit | null | false>(false)
   const [form] = Form.useForm()
+  const [redeemOpen, setRedeemOpen] = useState(false)
+  const [redeeming, setRedeeming] = useState(false)
+  const [redeemForm] = Form.useForm()
 
   const load = async (force = false, indicateLoading = true, refreshCost = false) => {
     if (refreshCost) clearGetCache('/credentials/credits')
@@ -121,6 +125,17 @@ export default function CreditsPage() {
             options={accountOptions}
             placeholder="全部账号"
           />
+          <Button
+            icon={<GiftOutlined />}
+            onClick={() => {
+              const preferred = accountFilter === 'all'
+                ? credentials[0]?.id
+                : credentials.find((c) => (c.account_id?.trim() || `credential:${c.id}`) === accountFilter)?.id
+              redeemForm.resetFields()
+              redeemForm.setFieldsValue({ credential_id: preferred ?? credentials[0]?.id })
+              setRedeemOpen(true)
+            }}
+          >兑换抵扣券</Button>
           <Button type="primary" onClick={() => void syncAws()} loading={syncing}>同步 AWS</Button>
           <Button onClick={() => void load(true, true, true)} loading={loading}>刷新</Button>
         </Space>
@@ -260,6 +275,59 @@ export default function CreditsPage() {
           <Form.Item name="remaining_amount" label="当前剩余金额（USD）" rules={[{ required: true }]}><InputNumber min={0} precision={2} style={{ width: '100%' }} /></Form.Item>
           <Form.Item name="expires_at" label="到期时间"><DatePicker format="YYYY-MM-DD" placeholder="YYYY-MM-DD" style={{ width: '100%' }} /></Form.Item>
           <Form.Item name="note" label="备注"><Input.TextArea rows={2} /></Form.Item>
+        </Form>
+      </Modal>
+      <Modal
+        title="兑换抵扣券"
+        open={redeemOpen}
+        confirmLoading={redeeming}
+        okText="兑换"
+        onCancel={() => setRedeemOpen(false)}
+        onOk={async () => {
+          setRedeeming(true)
+          try {
+            const values = await redeemForm.validateFields()
+            const res = await api.post<{ message: string; synced: number; errors: { error?: string }[] }>(
+              '/credentials/credits/redeem',
+              { ...values, promo_code: values.promo_code.trim() },
+            )
+            const errors = res.data.errors || []
+            if (res.data.synced > 0) {
+              message.success(`兑换成功，已同步 ${res.data.synced} 张抵扣券`)
+            } else if (errors.length) {
+              message.warning(`兑换成功，但同步券列表失败：${errors[0]?.error || '未知错误'}，请稍后点“同步 AWS”`)
+            } else {
+              message.success('兑换成功。AWS 入账可能有延迟，若列表暂未显示，请稍后点“同步 AWS”')
+            }
+            setRedeemOpen(false)
+            clearGetCache('/credentials/credits')
+            void load(true, false, true)
+          } catch (err) {
+            if ((err as { errorFields?: unknown }).errorFields) return
+            message.error(getErrorMessage(err))
+          } finally {
+            setRedeeming(false)
+          }
+        }}
+      >
+        <Alert
+          type="info"
+          showIcon
+          style={{ marginBottom: 16 }}
+          message="兑换码由 AWS 促销活动提供，兑换后金额、有效期和适用服务由活动规则决定"
+          description="兑换码只能用于所选的 AWS 账号；已被使用、过期或当前账号不符合资格时，AWS 会拒绝兑换。"
+        />
+        <Form form={redeemForm} layout="vertical">
+          <Form.Item name="credential_id" label="AWS 账号" rules={[{ required: true, message: '请选择账号' }]}>
+            <Select options={credentials.map((c) => ({ value: c.id, label: c.account_label || `#${c.id}` }))} />
+          </Form.Item>
+          <Form.Item
+            name="promo_code"
+            label="兑换码"
+            rules={[{ required: true, whitespace: true, message: '请输入兑换码' }]}
+          >
+            <Input placeholder="粘贴 AWS 促销码" autoComplete="off" maxLength={256} />
+          </Form.Item>
         </Form>
       </Modal>
     </Space>

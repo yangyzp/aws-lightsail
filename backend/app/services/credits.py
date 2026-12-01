@@ -149,14 +149,30 @@ def _error_message(exc: Exception) -> str:
     return str(exc)
 
 
-def fetch_account_credits(ak: str, sk: str, account_id: str) -> list[dict]:
-    """调用 billing:GetCredits 列出账号当前可用/近一年到期的抵扣券。"""
-    client = boto3.client(
+def _billing_client(ak: str, sk: str):
+    return boto3.client(
         "billing",
         region_name="us-east-1",
         aws_access_key_id=ak,
         aws_secret_access_key=sk,
     )
+
+
+def redeem_credit(ak: str, sk: str, promo_code: str) -> None:
+    """调用 billing:RedeemCredits 把促销码兑换到当前 AWS 账号。
+
+    成功时 AWS 返回空响应，新券会进入账号的 credit ledger，随后由 GetCredits 同步。
+    """
+    client = _billing_client(ak, sk)
+    try:
+        client.redeem_credits(promoCode=promo_code)
+    except Exception as exc:  # noqa: BLE001
+        raise RuntimeError(_error_message(exc)) from exc
+
+
+def fetch_account_credits(ak: str, sk: str, account_id: str) -> list[dict]:
+    """调用 billing:GetCredits 列出账号当前可用/近一年到期的抵扣券。"""
+    client = _billing_client(ak, sk)
     now = datetime.now(timezone.utc)
     try:
         response = client.get_credits(

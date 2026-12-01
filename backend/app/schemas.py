@@ -98,6 +98,11 @@ class CreditUpdate(BaseModel):
     note: str | None = None
 
 
+class CreditRedeemRequest(BaseModel):
+    credential_id: int
+    promo_code: str = Field(min_length=1, max_length=256)
+
+
 class CreditOut(BaseModel):
     id: int
     credential_id: int
