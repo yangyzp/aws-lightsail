@@ -100,6 +100,7 @@ def _to_out(
         blueprint_id=raw.get("blueprint_id"),
         blueprint_name=raw.get("blueprint_name"),
         bundle_id=raw.get("bundle_id"),
+        vcpu_count=raw.get("vcpu_count"),
         is_static_ip=bool(raw.get("is_static_ip")),
         static_ip_name=raw.get("static_ip_name"),
         created_at=raw.get("created_at"),

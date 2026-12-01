@@ -203,6 +203,7 @@ class InstanceOut(BaseModel):
     blueprint_id: str | None = None
     blueprint_name: str | None = None
     bundle_id: str | None = None
+    vcpu_count: int | None = None
     is_static_ip: bool = False
     static_ip_name: str | None = None
     created_at: datetime | None = None
@@ -212,6 +213,51 @@ class InstanceOut(BaseModel):
     note: str | None = None
     credential_id: int | None = None
     account_label: str | None = None
+
+
+class LightsailQuotaOut(BaseModel):
+    credential_id: int
+    account_label: str | None = None
+    region: str
+    quota: float | None = None
+    unit: str = "vCPU"
+    adjustable: bool | None = None
+    quota_code: str | None = None
+    fetched_at: datetime | None = None
+    error: str | None = None
+
+
+class LightsailQuotaListOut(BaseModel):
+    items: list[LightsailQuotaOut] = []
+    errors: list[str] = []
+    scanned_at: datetime | None = None
+
+
+class LightsailQuotaRequestIn(BaseModel):
+    credential_id: int
+    region: str = Field(min_length=4, max_length=32)
+    desired_value: float = Field(gt=0, le=10_000_000_000)
+
+
+class LightsailQuotaRequestOut(BaseModel):
+    credential_id: int
+    account_label: str | None = None
+    region: str
+    id: str | None = None
+    status: str | None = None
+    desired_value: float | None = None
+    current_value: float | None = None
+    case_id: str | None = None
+    quota_name: str | None = None
+    quota_code: str | None = None
+    created_at: datetime | None = None
+    last_updated_at: datetime | None = None
+    error: str | None = None
+
+
+class LightsailQuotaRequestListOut(BaseModel):
+    items: list[LightsailQuotaRequestOut] = []
+    errors: list[str] = []
 
 
 class Ec2InstanceOut(BaseModel):

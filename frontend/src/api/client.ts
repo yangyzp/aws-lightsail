@@ -138,6 +138,7 @@ export interface Instance {
   blueprint_id?: string | null
   blueprint_name?: string | null
   bundle_id?: string | null
+  vcpu_count?: number | null
   is_static_ip: boolean
   static_ip_name?: string | null
   created_at?: string | null
@@ -147,6 +148,46 @@ export interface Instance {
   note?: string | null
   credential_id?: number | null
   account_label?: string | null
+}
+
+/** AWS Service Quotas 的 Lightsail「Instances」配额，单位是 vCPU（每区域） */
+export interface LightsailQuota {
+  credential_id: number
+  account_label?: string | null
+  region: string
+  quota?: number | null
+  unit?: string
+  adjustable?: boolean | null
+  quota_code?: string | null
+  fetched_at?: string | null
+  error?: string | null
+}
+
+export interface LightsailQuotaList {
+  items: LightsailQuota[]
+  errors: string[]
+  scanned_at?: string | null
+}
+
+export interface LightsailQuotaRequest {
+  credential_id: number
+  account_label?: string | null
+  region: string
+  id?: string | null
+  status?: string | null
+  desired_value?: number | null
+  current_value?: number | null
+  case_id?: string | null
+  quota_name?: string | null
+  quota_code?: string | null
+  created_at?: string | null
+  last_updated_at?: string | null
+  error?: string | null
+}
+
+export interface LightsailQuotaRequestList {
+  items: LightsailQuotaRequest[]
+  errors: string[]
 }
 
 export interface Ec2Instance {

@@ -1,5 +1,3 @@
-# 源码：https://github.com/a9086/aws-lightsail
-
 # AWS Lightsail 管理平台
 
 通过 Docker 一键部署的多用户 Lightsail 管理网站。
@@ -11,6 +9,7 @@
 - 自动扫描各区域已有 Lightsail 实例（可跨多组 Key 汇总）
 - **服务抵扣券同步**：通过 AWS Billing API 一键刷新券余额、预计剩余、状态与到期日（需 `billing:GetCredits`）
 - **EC2 实例管理**：跨账号所有已启用区域查看 EC2 实例（名称、状态、规格、公私网 IP、可用区、平台、启动时间），并支持一键终止（删除）实例（只读 + 删除，不提供创建/启停）
+- **Lightsail 实例配额（vCPU）**：Lightsail 实例页可展开「实例配额」表，只显示当前已有实例的区域，按区域显示 Service Quotas 的 Instances 配额（单位 vCPU）、已用、剩余与使用率；配额缓存 30 天，可点「刷新配额」单独更新，实例列表的「刷新」不会重查配额；可对可调整区域直接「申请提额」并查看 AWS 审批状态
 - 开通实例：地区 / 套餐 / 系统镜像（Ubuntu、Debian、Windows 等）/ 名称 / **自定义密码** / **默认开放全部防火墙端口** / 自动静态 IP / 选择凭证
 - 开机、关机、重启
 - **一键换 IP**（分配新静态 IP → 解绑旧 IP → 绑定新 IP → 释放旧 IP）
@@ -39,6 +38,8 @@ ADMIN_USERNAME=admin
 ADMIN_PASSWORD=请改成强密码
 ```
 
+> `ADMIN_USERNAME` / `ADMIN_PASSWORD` 修改后，重启后端会同步一次到数据库中的管理员账号；如果只在“用户管理”页面改过密码、`.env` 没变，则重启不会覆盖。
+
 生成 `ENCRYPTION_KEY`：
 
 ```bash
@@ -55,14 +56,14 @@ docker compose up -d --build
 
 浏览器打开：http://localhost:8080
 
-默认账号（若用户表为空时自动创建）：
+默认账号（来自 `.env`，首次启动自动创建；之后修改 `.env` 并重启会同步更新）：
 
-- 用户名：`admin`（或 `.env` 中配置）
-- 密码：`admin123`（或 `.env` 中配置）
+- 用户名：`ADMIN_USERNAME`（默认 `admin`）
+- 密码：`ADMIN_PASSWORD`（默认 `admin123`）
 
 ### 3. 数据存放位置（可选）
 
-默认使用 Docker 命名卷 `ls_data`（挂载到后端容器 `/data`）。需要持久化的只有一个文件：`/data/app.db`（SQLite），其中包含用户、加密后的 AWS 凭证、实例限额、流量记录、抵扣券和操作日志；前端是无状态静态文件。
+默认使用 Docker 命名卷 `ls_data`（挂载到后端容器 `/data`）。需要持久化的主要是 `/data/app.db`（SQLite），其中包含用户、加密后的 AWS 凭证、实例限额、流量记录、抵扣券和操作日志；另有 `/data/.admin_env.sha256`，记录上次生效的管理员配置指纹，用来判断 `.env` 是否变化（删除后下次启动会重新同步一次管理员配置）。前端是无状态静态文件。
 
 - Linux：`/var/lib/docker/volumes/<项目名>_ls_data/_data/app.db`
 - Windows（Docker Desktop）：位于 WSL2 虚拟磁盘内，路径形如 `\\wsl$\docker-desktop-data\data\docker\volumes\<项目名>_ls_data\_data`，不建议直接在虚拟机内改动。
@@ -159,9 +160,12 @@ Vite 已将 `/api` 代理到 `http://127.0.0.1:8000`。
 | POST | `/api/instances/{region}/{name}/start\|stop\|reboot\|change-ip?credential_id=` | 生命周期 |
 | PATCH | `/api/instances/{region}/{name}/settings` | 限额 / **auto_stop_on_limit** / 备注 |
 | DELETE | `/api/instances/{region}/{name}` | 删除+释放静态 IP |
+| GET | `/api/lightsail/quotas?credential_id=&regions=&refresh=` | 指定区域（逗号分隔，空=全部）的 Lightsail Instances 配额（单位 vCPU；`refresh=true` 跳过 30 天缓存） |
+| GET | `/api/lightsail/quotas/requests?credential_id=&regions=` | 各区域最近的配额提额申请状态 |
+| POST | `/api/lightsail/quotas/request` | 提交配额提升申请（body：`credential_id`、`region`、`desired_value`） |
 | GET | `/api/ec2/instances?credential_id=` | 跨区 EC2 实例列表（空=全部凭证） |
 | DELETE | `/api/ec2/instances/{region}/{instance_id}?credential_id=` | 终止（删除）EC2 实例 |
-| GET | `/api/credentials/credits?credential_id=` | 抵扣券列表（含已用/预计剩余/预计月费用） |
+| GET | `/api/credentials/credits?credential_id=&refresh=` | 抵扣券列表（含已用/预计剩余/预计月费用；`refresh=true` 强制重算预计费用） |
 | POST | `/api/credentials/credits` | 手动新增抵扣券 |
 | PUT/DELETE | `/api/credentials/credits/{id}` | 更新 / 删除抵扣券 |
 | POST | `/api/credentials/credits/sync?credential_id=` | 从 AWS 同步抵扣券（`billing:GetCredits`） |
@@ -176,7 +180,24 @@ Vite 已将 `/api` 代理到 `http://127.0.0.1:8000`。
 4. 为 AWS IAM 用户最小化 Lightsail 权限
 5. 如需使用 EC2 管理页，IAM 用户至少需要：`ec2:DescribeRegions`、`ec2:DescribeInstances`、`ec2:DescribeInstanceAttribute`、`ec2:TerminateInstances`
 6. 如需同步服务抵扣券，IAM 用户至少需要 `billing:GetCredits`（只读）；root 或 AdministratorAccess 默认具备
-7. 不要将 `.env` 提交到公开仓库
+7. 如需查看/申请提高实例配额，IAM 用户至少需要 `servicequotas:ListServiceQuotas`、`servicequotas:RequestServiceQuotaIncrease`、`servicequotas:ListRequestedServiceQuotaChangeHistoryByQuota`；root 或 AdministratorAccess 默认具备
+8. 不要将 `.env` 提交到公开仓库
+
+## 常见问题
+
+### 修改 `.env` 中的管理员账号后不生效
+
+`ADMIN_USERNAME` / `ADMIN_PASSWORD` 修改后，需要让后端重新读取环境变量：
+
+```bash
+docker compose up -d --force-recreate backend
+```
+
+注意：只有 `.env` 中的 `ADMIN_*` 发生变化时才会同步一次；`.env` 不变时，不会覆盖在“用户管理”页面改过的密码。
+
+### 忘记管理员密码
+
+在 `.env` 中写入新的 `ADMIN_PASSWORD`（以及需要的 `ADMIN_USERNAME`），执行上面的重建命令，然后用新密码登录。
 
 ## 目录结构
 

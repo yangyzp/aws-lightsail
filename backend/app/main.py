@@ -6,7 +6,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import get_settings
 from app.database import SessionLocal, init_db
-from app.routers import auth, catalog, credentials, ec2, instances, metrics, users
+from app.routers import auth, catalog, credentials, ec2, instances, metrics, quotas, users
 from app.seed import seed_admin
 from app.services.collector import start_scheduler, stop_scheduler
 
@@ -48,6 +48,7 @@ app.include_router(users.router, prefix="/api")
 app.include_router(credentials.router, prefix="/api")
 app.include_router(catalog.router, prefix="/api")
 app.include_router(instances.router, prefix="/api")
+app.include_router(quotas.router, prefix="/api")
 app.include_router(ec2.router, prefix="/api")
 app.include_router(metrics.router, prefix="/api")
 
