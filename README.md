@@ -1,3 +1,5 @@
+# 源码：https://github.com/a9086/aws-lightsail
+
 # AWS Lightsail 管理平台
 
 通过 Docker 一键部署的多用户 Lightsail 管理网站。
