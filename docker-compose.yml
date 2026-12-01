@@ -1,0 +1,34 @@
+services:
+  backend:
+    build: ./backend
+    env_file: .env
+    volumes:
+      # 默认使用命名卷 ls_data；在 .env 设置 DATA_DIR=E:/LightsailData 即可改为宿主机目录
+      - ${DATA_DIR:-ls_data}:/data
+    environment:
+      DATABASE_URL: sqlite:////data/app.db
+    restart: unless-stopped
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health')",
+        ]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
+  frontend:
+    build: ./frontend
+    ports:
+      - "8080:80"
+    depends_on:
+      backend:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  ls_data:
