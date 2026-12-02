@@ -1,4 +1,4 @@
-import { Alert, Button, Card, Col, Form, Input, InputNumber, Modal, Row, Select, Space, Statistic, Switch, Table, Tag, Typography, message } from 'antd'
+import { Alert, Button, Card, Col, Form, Input, InputNumber, Modal, Row, Select, Space, Statistic, Switch, Table, Tag, Tooltip, Typography, message } from 'antd'
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import api, { cachedGet, clearGetCache, CredentialItem, CredentialOut, RegionTrafficSetting, TrafficSummary, getErrorMessage } from '../api/client'
@@ -136,7 +136,14 @@ export default function TrafficPage() {
         </Col>
         <Col xs={24} sm={6}>
           <Card>
-            <Statistic title="实例数（有记录）" value={data?.instances.length || 0} />
+            <Statistic
+              title={
+                <Tooltip title="本月有流量记录的实例数，含本月已删除的实例">
+                  <span>本月记录实例数</span>
+                </Tooltip>
+              }
+              value={data?.instances.length || 0}
+            />
           </Card>
         </Col>
         <Col xs={24} sm={6}>
@@ -165,7 +172,25 @@ export default function TrafficPage() {
               dataIndex: 'account_label',
               render: (v: string | null, row) => v || `#${row.credential_id}`,
             },
-            { title: '实例数', dataIndex: 'instance_count', width: 100 },
+            {
+              title: (
+                <Tooltip title="本月有流量记录的实例数，含本月已删除的实例">
+                  <span>本月记录实例数</span>
+                </Tooltip>
+              ),
+              dataIndex: 'instance_count',
+              width: 130,
+            },
+            {
+              title: (
+                <Tooltip title="实时从 Lightsail 查询的现存实例数（60 秒缓存）">
+                  <span>现存实例数</span>
+                </Tooltip>
+              ),
+              dataIndex: 'live_instance_count',
+              width: 110,
+              render: (v: number | null | undefined) => (v == null ? '-' : v),
+            },
             {
               title: '预计月底免费流量 (GB)',
               dataIndex: 'projected_free_gb',

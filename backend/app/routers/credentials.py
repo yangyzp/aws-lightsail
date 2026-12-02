@@ -73,6 +73,11 @@ def _credit_out(
     if synced_at is not None and synced_at.tzinfo is None:
         # SQLite 读出的时间不带时区；同步时间按 UTC 返回，前端才能正确换算成本地时间。
         synced_at = synced_at.replace(tzinfo=timezone.utc)
+    expires_at = credit.expires_at
+    if expires_at is not None and expires_at.tzinfo is None:
+        # AWS 的 endDate 是 UTC 时间（常见为 23:59:59 UTC），存库时被去掉了时区。
+        # 这里补回 UTC，前端才会按浏览器本地时区显示（北京时间会跨到次日）。
+        expires_at = expires_at.replace(tzinfo=timezone.utc)
     return CreditOut(
         id=credit.id,
         credential_id=credit.credential_id or 0,
@@ -88,10 +93,12 @@ def _credit_out(
         estimated_used=(
             round(max(0.0, total - float(estimated)), 2) if estimated is not None else None
         ),
+        settled_used=credit.settled_used,
+        settled_through=credit.settled_through,
         status=credit.status,
         applicable_products=products,
         synced_at=synced_at,
-        expires_at=credit.expires_at,
+        expires_at=expires_at,
         note=credit.note,
         estimated_monthly_cost=cost,
         estimated_remaining_after_cost=after,
@@ -108,7 +115,12 @@ def _forecast_for_credit(db: Session, user: User, credit: AwsCredit) -> tuple[fl
     )
     if all(item.id != credit.id for item in siblings):
         siblings.append(credit)
-    forecast = monthly_forecast(siblings, cached_monthly_cost(user, credit.account_id) or 0.0)
+    cost = cached_monthly_cost(user, credit.account_id)
+    if cost is None:
+        cost = monthly_cost_by_account(user, {credit.account_id}, db=db).get(
+            credit.account_id, 0.0
+        )
+    forecast = monthly_forecast(siblings, cost)
     return forecast.get(
         credit.id,
         (0.0, round(max(0.0, credit.remaining_amount), 2)),
@@ -248,7 +260,7 @@ def list_credits(
     # 费用分摊使用账号内全部抵扣券；接口即使按凭证过滤，展示时也不能漏掉同账号其他券的分摊。
     display_rows = rows if credential_id is None else [r for r in rows if r.credential_id == credential_id]
     rows.sort(key=lambda row: (row.account_id or ""))
-    costs = monthly_cost_by_account(user, {r.account_id for r in rows})
+    costs = monthly_cost_by_account(user, {r.account_id for r in rows}, db=db)
     by_account: dict[str, list[AwsCredit]] = {}
     for row in rows:
         by_account.setdefault(row.account_id, []).append(row)

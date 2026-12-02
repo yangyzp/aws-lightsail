@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from datetime import datetime, timezone
 from threading import Lock
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -21,6 +22,7 @@ from app.schemas import (
 )
 from app.services import lightsail as ls
 from app.services.credits import invalidate_monthly_cost
+from app.services.lifecycle import terminate_instance, track_instance
 from app.services.traffic import (
     NoCredentialsError,
     effective_auto_stop,
@@ -230,6 +232,32 @@ async def create_instance(
                 auto_stop_on_limit=bool(user.auto_stop_on_limit_default),
             )
             db.add(setting)
+        # 立即登记生命周期，不必等下一次采集；套餐价查不到时由采集器补上。
+        now = datetime.now(timezone.utc)
+        price: float | None = None
+        try:
+            bundles = await asyncio.to_thread(ls.get_bundles, ak, sk, body.region)
+            price = next(
+                (
+                    float(b["price"])
+                    for b in bundles
+                    if b.get("bundle_id") == body.bundle_id and b.get("price") is not None
+                ),
+                None,
+            )
+        except Exception:  # noqa: BLE001
+            price = None
+        track_instance(
+            db,
+            user_id=user.id,
+            credential_id=cred.id,
+            region=body.region,
+            name=result["name"],
+            bundle_id=body.bundle_id,
+            monthly_price=price,
+            created_at=now,
+            now=now,
+        )
         _log(
             db,
             user.id,
@@ -370,6 +398,14 @@ async def delete_instance(
         setting = get_setting(db, user.id, region, name, cred.id)
         if setting:
             db.delete(setting)
+        terminate_instance(
+            db,
+            user_id=user.id,
+            credential_id=cred.id,
+            region=region,
+            name=name,
+            now=datetime.now(timezone.utc),
+        )
         _log(db, user.id, "delete_instance", region, name, "success", result.get("message"))
         db.commit()
         invalidate_monthly_cost(user.id)

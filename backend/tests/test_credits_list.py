@@ -47,7 +47,7 @@ def test_list_credits_only_charges_the_coupon_that_pays(monkeypatch):
     session, user, _, credits = _session_with_credits([57.86, 50.0])
     monkeypatch.setattr(
         "app.routers.credentials.monthly_cost_by_account",
-        lambda _user, account_ids: {account_id: 36.0 for account_id in account_ids},
+        lambda _user, account_ids, db=None: {account_id: 36.0 for account_id in account_ids},
     )
     result = {item.id: item for item in list_credits(credential_id=None, user=user, db=session)}
     assert result[credits[0].id].estimated_monthly_cost == 36.0
@@ -82,7 +82,7 @@ def test_filtered_list_still_allocates_across_same_account(monkeypatch):
     session.commit()
     monkeypatch.setattr(
         "app.routers.credentials.monthly_cost_by_account",
-        lambda _user, account_ids: {account_id: 36.0 for account_id in account_ids},
+        lambda _user, account_ids, db=None: {account_id: 36.0 for account_id in account_ids},
     )
     # 按凭证过滤只返回该凭证的券，但分摊仍以账号内全部券为准。
     filtered = list_credits(credential_id=credential.id, user=user, db=session)
@@ -97,7 +97,7 @@ def test_shortfall_rolls_to_later_coupon(monkeypatch):
     session, user, _, credits = _session_with_credits([10.0, 100.0])
     monkeypatch.setattr(
         "app.routers.credentials.monthly_cost_by_account",
-        lambda _user, account_ids: {account_id: 36.0 for account_id in account_ids},
+        lambda _user, account_ids, db=None: {account_id: 36.0 for account_id in account_ids},
     )
     result = {item.id: item for item in list_credits(credential_id=None, user=user, db=session)}
     assert result[credits[0].id].estimated_remaining_after_cost == 0.0
@@ -114,7 +114,7 @@ def test_refresh_forces_cost_recalculation(monkeypatch):
     )
     monkeypatch.setattr(
         "app.routers.credentials.monthly_cost_by_account",
-        lambda _user, account_ids: {account_id: 0.0 for account_id in account_ids},
+        lambda _user, account_ids, db=None: {account_id: 0.0 for account_id in account_ids},
     )
     list_credits(credential_id=None, refresh=True, user=user, db=session)
     assert calls == [user.id]
@@ -125,7 +125,7 @@ def test_shortfall_negative_when_all_coupons_insufficient(monkeypatch):
     session, user, _, credits = _session_with_credits([27.81])
     monkeypatch.setattr(
         "app.routers.credentials.monthly_cost_by_account",
-        lambda _user, account_ids: {account_id: 72.0 for account_id in account_ids},
+        lambda _user, account_ids, db=None: {account_id: 72.0 for account_id in account_ids},
     )
     item = list_credits(credential_id=None, user=user, db=session)[0]
     assert item.estimated_monthly_cost == 72.0
@@ -140,10 +140,39 @@ def test_after_cost_uses_current_remaining_not_estimated(monkeypatch):
     session.commit()
     monkeypatch.setattr(
         "app.routers.credentials.monthly_cost_by_account",
-        lambda _user, account_ids: {account_id: 12.0 for account_id in account_ids},
+        lambda _user, account_ids, db=None: {account_id: 12.0 for account_id in account_ids},
     )
     item = list_credits(credential_id=None, user=user, db=session)[0]
     assert item.estimated_remaining == 0.0
     assert item.estimated_used == 100.0
     assert item.estimated_monthly_cost == 12.0
     assert item.estimated_remaining_after_cost == 15.81
+
+
+def test_settled_fields_are_exposed(monkeypatch):
+    """列表接口返回“截至上次结算已用”及其结算月份。"""
+    session, user, _, credits = _session_with_credits([27.81])
+    credits[0].settled_used = 72.19
+    credits[0].settled_through = "2026-10"
+    session.add(credits[0])
+    session.commit()
+    monkeypatch.setattr(
+        "app.routers.credentials.monthly_cost_by_account",
+        lambda _user, account_ids, db=None: {account_id: 0.0 for account_id in account_ids},
+    )
+    item = list_credits(credential_id=None, user=user, db=session)[0]
+    assert item.settled_used == 72.19
+    assert item.settled_through == "2026-10"
+
+
+def test_expires_at_is_returned_as_utc(monkeypatch):
+    """到期时间按 UTC 返回，前端才能换算成浏览器本地日期。"""
+    session, user, _, _ = _session_with_credits([10.0])
+    monkeypatch.setattr(
+        "app.routers.credentials.monthly_cost_by_account",
+        lambda _user, account_ids, db=None: {account_id: 0.0 for account_id in account_ids},
+    )
+    item = list_credits(credential_id=None, user=user, db=session)[0]
+    assert item.expires_at is not None
+    assert item.expires_at.tzinfo is not None
+    assert item.expires_at.isoformat().endswith("+00:00")

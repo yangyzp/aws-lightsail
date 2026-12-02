@@ -241,6 +241,7 @@ export interface TrafficSummary {
     account_label?: string | null
     total_gb: number
     instance_count: number
+    live_instance_count?: number | null
     free_gb: number
     projected_free_gb: number
   }[]
@@ -271,6 +272,8 @@ export interface Credit {
   used_amount: number
   estimated_remaining?: number | null
   estimated_used?: number | null
+  settled_used?: number | null
+  settled_through?: string | null
   status?: string | null
   applicable_products?: string[]
   synced_at?: string | null

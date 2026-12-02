@@ -120,6 +120,12 @@ class CreditOut(BaseModel):
     estimated_used: float | None = Field(
         None, description="AWS 预计已用金额（已发放 - 预计剩余，含在途费用）"
     )
+    settled_used: float | None = Field(
+        None, description="截至上次已结算账单的累计抵扣金额（GetCreditAllocationHistory）"
+    )
+    settled_through: str | None = Field(
+        None, description="已结算到的账单月份（YYYY-MM）"
+    )
     status: str | None = None
     applicable_products: list[str] = []
     synced_at: datetime | None = None
@@ -332,6 +338,7 @@ class TrafficRegionRow(BaseModel):
     account_label: str | None = None
     total_gb: float
     instance_count: int
+    live_instance_count: int | None = None
     free_gb: float = 0
     projected_free_gb: float = 0
 

@@ -6,6 +6,7 @@ from sqlalchemy import (
     DateTime,
     Float,
     ForeignKey,
+    Index,
     Integer,
     String,
     Text,
@@ -155,6 +156,47 @@ class TrafficUsage(Base):
     credential: Mapped[AwsCredential] = relationship(back_populates="traffic_usages")
 
 
+class InstanceLifecycle(Base):
+    """实例生命周期片段：用于把「已删除实例」在本月产生的费用计入预计月费用。
+
+    每次采集看到实例就更新 last_seen_at；实例消失时写 terminated_at，形成一段
+    [first_seen_at, terminated_at] 记录。同一名称被删除后重建会产生新片段，
+    因此历史片段不会被覆盖。
+    """
+
+    __tablename__ = "instance_lifecycle"
+    __table_args__ = (
+        Index(
+            "ix_instance_lifecycle_lookup",
+            "user_id",
+            "credential_id",
+            "region",
+            "instance_name",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    credential_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("aws_credentials.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    region: Mapped[str] = mapped_column(String(32), nullable=False)
+    instance_name: Mapped[str] = mapped_column(String(128), nullable=False)
+    bundle_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    # 记录首次见到该实例时的套餐月价，删除后仍可用它估算。
+    monthly_price: Mapped[float | None] = mapped_column(Float, nullable=True)
+    first_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    terminated_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True, index=True
+    )
+
+    user: Mapped[User] = relationship()
+    credential: Mapped[AwsCredential] = relationship()
+
+
 class RegionTrafficSetting(Base):
     __tablename__ = "region_traffic_settings"
     __table_args__ = (
@@ -200,6 +242,9 @@ class AwsCredit(Base):
     remaining_amount: Mapped[float] = mapped_column(Float, nullable=False, default=0)
     # AWS estimatedAmount：含未出账（在途）账单的预计剩余；None 表示未同步。
     estimated_remaining: Mapped[float | None] = mapped_column(Float, nullable=True)
+    # AWS GetCreditAllocationHistory：已结算账单（isEstimatedBill=False）的累计抵扣金额与结算月份。
+    settled_used: Mapped[float | None] = mapped_column(Float, nullable=True)
+    settled_through: Mapped[str | None] = mapped_column(String(7), nullable=True)
     status: Mapped[str | None] = mapped_column(String(16), nullable=True)
     applicable_products: Mapped[str | None] = mapped_column(Text, nullable=True)
     synced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

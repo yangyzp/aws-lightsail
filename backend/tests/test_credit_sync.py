@@ -2,12 +2,19 @@
 
 from datetime import datetime, timezone
 
+import pytest
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 
 from app.database import Base
 from app.models import AwsCredit, AwsCredential, User
 from app.services.credits import monthly_forecast, sync_user_credits
+
+
+@pytest.fixture(autouse=True)
+def _stub_allocations(monkeypatch):
+    """默认不访问真实的 GetCreditAllocationHistory，具体测试可覆盖。"""
+    monkeypatch.setattr("app.services.credits.fetch_credit_allocations", lambda *_a, **_k: {})
 
 
 def _session() -> tuple[Session, User, AwsCredential]:
@@ -144,6 +151,47 @@ def test_sync_reports_aws_error(monkeypatch):
     result = sync_user_credits(session, user)
     assert result["synced"] == 0
     assert result["errors"][0]["error"].startswith("AWS 错误 [AccessDeniedException]")
+
+
+def test_sync_stores_settled_usage(monkeypatch):
+    """同步时写入“截至上次结算已用”，并记录结算到的月份。"""
+    session, user, credential = _session()
+    row = AwsCredit(
+        user_id=user.id,
+        credential_id=credential.id,
+        account_id=credential.account_id,
+        credit_id="10066558996",
+        aws_credit_id="10066558996",
+        name="AWS credits for H0",
+        total_amount=100.0,
+        remaining_amount=27.81,
+    )
+    session.add(row)
+    session.commit()
+
+    monkeypatch.setattr("app.services.credits.get_credential_keys", lambda _cred: ("ak", "sk"))
+    monkeypatch.setattr(
+        "app.services.credits.fetch_account_credits",
+        lambda _ak, _sk, _account: [
+            _raw(
+                "10066558996",
+                "AWS credits for H0",
+                100.0,
+                27.81,
+                0.0,
+                datetime(2026, 12, 31, tzinfo=timezone.utc),
+            )
+        ],
+    )
+    monkeypatch.setattr(
+        "app.services.credits.fetch_credit_allocations",
+        lambda _ak, _sk, _account: {"10066558996": (72.19, "2026-10")},
+    )
+    sync_user_credits(session, user)
+
+    session.refresh(row)
+    assert row.settled_used == 72.19
+    assert row.settled_through == "2026-10"
 
 
 def test_synced_expiry_drives_waterfall_order(monkeypatch):

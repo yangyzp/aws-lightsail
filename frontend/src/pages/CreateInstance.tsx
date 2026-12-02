@@ -2,8 +2,16 @@ import { Alert, Button, Card, Form, Input, Select, Switch, Typography, message, 
 import { useEffect, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import api, { CredentialItem, CredentialOut, getErrorMessage } from '../api/client'
-import { regionLabel } from '../utils/region'
 import { useAuth } from '../auth/AuthContext'
+import { regionLabel } from '../utils/region'
+
+/** 开通实例页地区下拉的常用置顶顺序，其余地区保持 AWS 返回顺序。 */
+const PREFERRED_REGIONS = ['ap-northeast-1', 'ap-southeast-1', 'us-west-2']
+
+function regionRank(code: string): number {
+  const index = PREFERRED_REGIONS.indexOf(code)
+  return index === -1 ? PREFERRED_REGIONS.length : index
+}
 
 interface Region {
   name: string
@@ -172,10 +180,12 @@ export default function CreateInstancePage() {
               showSearch
               optionFilterProp="label"
               placeholder="选择 Lightsail 地区"
-              options={regions.map((r) => ({
-                value: r.name,
-                label: regionLabel(r.name),
-              }))}
+              options={[...regions]
+                .sort((a, b) => regionRank(a.name) - regionRank(b.name))
+                .map((r) => ({
+                  value: r.name,
+                  label: regionLabel(r.name),
+                }))}
               onChange={(v) => {
                 const cid = form.getFieldValue('credential_id')
                 if (cid) void loadCatalog(v, cid)

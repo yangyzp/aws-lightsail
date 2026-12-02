@@ -7,8 +7,8 @@
 - 多用户登录（默认管理员可创建其他用户）
 - **每用户可绑定多组 AWS Access Key**（加密存储，可设默认、按凭证筛选实例）
 - 自动扫描各区域已有 Lightsail 实例（可跨多组 Key 汇总）
-- **服务抵扣券同步**：通过 AWS Billing API 一键刷新券余额、预计剩余、状态与到期日（需 `billing:GetCredits`）
-- **兑换抵扣券**：在「服务抵扣券」页直接粘贴 AWS 促销码兑换到指定账号，无需登录 AWS 控制台（需 `billing:RedeemCredits`），兑换后可自动同步券列表
+- **服务抵扣券同步**：通过 AWS Billing API 一键刷新券余额、预计剩余、状态与到期日；「截至上次结算已用」由 `billing:GetCreditAllocationHistory` 汇总已结算账单；预计月费用 = 实例费（按存续时段，含月中删除实例）+ 流量超额费（按账号/区域/套餐分池、按存续小时折算额度，保守估算），需 `billing:GetCredits`
+- **添加抵扣券**：在「服务抵扣券」页的「添加抵扣券」弹窗里只需选择 AWS 账号并粘贴抵扣券代码，金额、到期时间和适用服务由 AWS 券自身决定，无需手工填写（需 `billing:RedeemCredits`），添加后自动同步券列表
 - **EC2 实例管理**：跨账号所有已启用区域查看 EC2 实例（名称、状态、规格、公私网 IP、可用区、平台、启动时间），并支持一键终止（删除）实例（只读 + 删除，不提供创建/启停）
 - **Lightsail 实例配额（vCPU）**：Lightsail 实例页可展开「实例配额」表，只显示当前已有实例的区域，按区域显示 Service Quotas 的 Instances 配额（单位 vCPU）、已用、剩余与使用率；配额缓存 30 天，可点「刷新配额」单独更新，实例列表的「刷新」不会重查配额；可对可调整区域直接「申请提额」并查看 AWS 审批状态
 - 开通实例：地区 / 套餐 / 系统镜像（Ubuntu、Debian、Windows 等）/ 名称 / **自定义密码** / **默认开放全部防火墙端口** / 自动静态 IP / 选择凭证
@@ -166,7 +166,7 @@ Vite 已将 `/api` 代理到 `http://127.0.0.1:8000`。
 | POST | `/api/lightsail/quotas/request` | 提交配额提升申请（body：`credential_id`、`region`、`desired_value`） |
 | GET | `/api/ec2/instances?credential_id=` | 跨区 EC2 实例列表（空=全部凭证） |
 | DELETE | `/api/ec2/instances/{region}/{instance_id}?credential_id=` | 终止（删除）EC2 实例 |
-| GET | `/api/credentials/credits?credential_id=&refresh=` | 抵扣券列表（含已用/预计剩余/预计月费用；`refresh=true` 强制重算预计费用） |
+| GET | `/api/credentials/credits?credential_id=&refresh=` | 抵扣券列表（含截至上次结算已用/当前剩余/预计剩余/预计月费用；`refresh=true` 强制重算预计费用） |
 | POST | `/api/credentials/credits` | 手动新增抵扣券 |
 | PUT/DELETE | `/api/credentials/credits/{id}` | 更新 / 删除抵扣券 |
 | POST | `/api/credentials/credits/sync?credential_id=` | 从 AWS 同步抵扣券（`billing:GetCredits`） |
@@ -181,7 +181,7 @@ Vite 已将 `/api` 代理到 `http://127.0.0.1:8000`。
 3. 生产环境建议置于反向代理 / HTTPS 之后
 4. 为 AWS IAM 用户最小化 Lightsail 权限
 5. 如需使用 EC2 管理页，IAM 用户至少需要：`ec2:DescribeRegions`、`ec2:DescribeInstances`、`ec2:DescribeInstanceAttribute`、`ec2:TerminateInstances`
-6. 如需同步服务抵扣券，IAM 用户至少需要 `billing:GetCredits`（只读）；如需在面板里兑换促销码，还需要 `billing:RedeemCredits`；root 或 AdministratorAccess 默认具备
+6. 如需同步服务抵扣券，IAM 用户至少需要 `billing:GetCredits`（只读），以及 `billing:GetCreditAllocationHistory`（读取“截至上次结算已用”）；如需在面板里兑换促销码，还需要 `billing:RedeemCredits`；root 或 AdministratorAccess 默认具备
 7. 如需查看/申请提高实例配额，IAM 用户至少需要 `servicequotas:ListServiceQuotas`、`servicequotas:RequestServiceQuotaIncrease`、`servicequotas:ListRequestedServiceQuotaChangeHistoryByQuota`；root 或 AdministratorAccess 默认具备
 8. 不要将 `.env` 提交到公开仓库
 

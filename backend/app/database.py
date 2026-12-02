@@ -140,6 +140,8 @@ def migrate_schema() -> None:
         _add_column_if_missing("aws_credits", "status VARCHAR(16)")
         _add_column_if_missing("aws_credits", "applicable_products TEXT")
         _add_column_if_missing("aws_credits", "synced_at DATETIME")
+        _add_column_if_missing("aws_credits", "settled_used FLOAT")
+        _add_column_if_missing("aws_credits", "settled_through VARCHAR(7)")
 
     # instance_settings / traffic_usage 增加 credential_id、auto_stop
     if "instance_settings" in tables:

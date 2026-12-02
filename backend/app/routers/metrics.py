@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 from datetime import datetime, timedelta, timezone
+from time import monotonic
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
@@ -21,6 +22,7 @@ from app.services.collector import sync_user_traffic
 from app.services.traffic import (
     NoCredentialsError,
     build_traffic_summary,
+    get_credential_keys,
     get_free_traffic_by_region,
     get_user_aws_keys_and_cred,
     invalidate_free_traffic_cache,
@@ -36,6 +38,28 @@ def _keys(user: User, credential_id: int | None = None):
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except RuntimeError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+_LIVE_COUNT_CACHE: dict[tuple[int, str], tuple[float, int | None]] = {}
+_LIVE_COUNT_TTL_SECONDS = 60
+
+
+async def _live_instance_count(cred, region: str) -> int | None:
+    """实时统计该地区未终止的实例数；失败返回 None，60 秒内复用结果。"""
+    key = (cred.id, region)
+    cached = _LIVE_COUNT_CACHE.get(key)
+    if cached and monotonic() - cached[0] < _LIVE_COUNT_TTL_SECONDS:
+        return cached[1]
+    try:
+        access_key, secret_key = get_credential_keys(cred)
+        instances = await asyncio.to_thread(
+            ls.list_instances_in_region, access_key, secret_key, region
+        )
+        count: int | None = len(instances)
+    except Exception:  # noqa: BLE001
+        count = None
+    _LIVE_COUNT_CACHE[key] = (monotonic(), count)
+    return count
 
 
 @router.get("/traffic/summary", response_model=TrafficSummary)
@@ -71,6 +95,18 @@ async def traffic_summary(
     for row in data["by_region"]:
         row.setdefault("free_gb", 0.0)
         row.setdefault("projected_free_gb", 0.0)
+    cred_by_id = {c.id: c for c in credentials}
+    targets = [
+        (row, cred_by_id[row["credential_id"]])
+        for row in data["by_region"]
+        if row.get("credential_id") in cred_by_id
+    ]
+    if targets:
+        counts = await asyncio.gather(
+            *(_live_instance_count(cred, row["region"]) for row, cred in targets)
+        )
+        for (row, _cred), count in zip(targets, counts):
+            row["live_instance_count"] = count
     data["by_region"].sort(key=lambda x: x["region"])
     data["free_gb"] = round(sum(q["free_gb"] for q in free_by_region.values()), 2)
     data["projected_free_gb"] = round(

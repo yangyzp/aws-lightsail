@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 from datetime import datetime, timezone
+from time import monotonic
 
 from apscheduler.schedulers.background import BackgroundScheduler
 from sqlalchemy.orm import Session
@@ -12,6 +13,8 @@ from app.config import get_settings
 from app.database import SessionLocal
 from app.models import AwsCredential, OperationLog, RegionTrafficSetting, TrafficUsage, User
 from app.services import lightsail as ls
+from app.services.credits import invalidate_monthly_cost
+from app.services.lifecycle import close_missing, track_instance
 from app.services.traffic import (
     bytes_to_gb,
     current_year_month,
@@ -26,6 +29,29 @@ from app.services.traffic import (
 logger = logging.getLogger(__name__)
 
 _scheduler: BackgroundScheduler | None = None
+
+# 套餐价格很少变动，按凭证+区域缓存 6 小时，避免每小时为每个区域多打一次 AWS。
+_bundle_cache: dict[tuple[int, str], tuple[float, dict[str, float]]] = {}
+_BUNDLE_CACHE_TTL_SECONDS = 6 * 60 * 60
+
+
+def _bundle_prices(
+    ak: str, sk: str, credential_id: int, region: str
+) -> dict[str, float]:
+    cached = _bundle_cache.get((credential_id, region))
+    if cached and monotonic() - cached[0] < _BUNDLE_CACHE_TTL_SECONDS:
+        return cached[1]
+    try:
+        prices = {
+            b["bundle_id"]: float(b["price"])
+            for b in ls.get_bundles(ak, sk, region)
+            if b.get("bundle_id") and b.get("price") is not None
+        }
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("获取区域 %s 套餐价格失败: %s", region, exc)
+        prices = {}
+    _bundle_cache[(credential_id, region)] = (monotonic(), prices)
+    return prices
 
 
 def _sync_credential(db: Session, user: User, cred: AwsCredential) -> int:
@@ -62,10 +88,24 @@ def _sync_credential(db: Session, user: User, cred: AwsCredential) -> int:
             )
             continue
 
+        prices = _bundle_prices(ak, sk, cred.id, region)
+        seen_names: set[str] = set()
         for inst in instances:
             name = inst.get("name")
             if not name:
                 continue
+            seen_names.add(name)
+            track_instance(
+                db,
+                user_id=user.id,
+                credential_id=cred.id,
+                region=region,
+                name=name,
+                bundle_id=inst.get("bundle_id"),
+                monthly_price=prices.get(inst.get("bundle_id")),
+                created_at=inst.get("created_at"),
+                now=now,
+            )
             try:
                 inn = ls.get_metric_sum_bytes(
                     ak, sk, region, name, "NetworkIn", start, now, 86400
@@ -138,6 +178,16 @@ def _sync_credential(db: Session, user: User, cred: AwsCredential) -> int:
                     name,
                     exc.message,
                 )
+
+        # 本次列实例成功但没再出现的实例视为已删除，记录终止时间供费用估算。
+        close_missing(
+            db,
+            user_id=user.id,
+            credential_id=cred.id,
+            region=region,
+            seen_names=seen_names,
+            now=now,
+        )
     return count
 
 
@@ -224,6 +274,8 @@ def sync_user_traffic(db: Session, user: User) -> int:
     for cred in list(user.credentials):
         total += _sync_credential(db, user, cred)
     _enforce_region_limits(db, user)
+    # 生命周期/实例集合可能变化，清掉预计费用缓存，下次读取按最新片段重算。
+    invalidate_monthly_cost(user.id)
     db.commit()
     return total
 
