@@ -8,16 +8,22 @@ const api = axios.create({
 const getCache = new Map<string, { expiresAt: number; data: unknown }>()
 
 const TEN_MINUTES = 10 * 60 * 1000
-const TWENTY_FOUR_HOURS = 24 * 60 * 60 * 1000
+const ONE_HOUR = 60 * 60 * 1000
+const ONE_DAY = 24 * 60 * 60 * 1000
 
 /**
- * 实例列表、抵扣券列表只在手动刷新、增删操作或重新打开页面时更新（缓存 24 小时）；
- * 流量数据与限额策略相关，保持 10 分钟，配合后端 60 分钟采集。
+ * 实例列表由后端缓存 24 小时（流量列仍每次现读数据库），前端缓存 60 分钟；
+ * 实例详情不走前端缓存（直接请求后端，后端命中元数据缓存后毫秒级返回）；
+ * EC2/凭证/配额 24 小时；流量汇总 60 分钟（与采集间隔一致），其余 10 分钟。
+ * 手动刷新/增删操作会 force 绕过或清理缓存。
  */
 function cacheTtl(url: string) {
-  if (url === '/instances' || url.startsWith('/instances/')) return TWENTY_FOUR_HOURS
-  if (url === '/ec2/instances' || url.startsWith('/ec2/instances/')) return TWENTY_FOUR_HOURS
-  if (url === '/credentials/credits' || url.startsWith('/credentials/credits/')) return TWENTY_FOUR_HOURS
+  if (url === '/instances') return ONE_HOUR
+  if (url === '/ec2/instances' || url.startsWith('/ec2/instances/')) return ONE_DAY
+  if (url === '/credentials/credits' || url.startsWith('/credentials/credits/')) return ONE_DAY
+  if (url === '/credentials' || url === '/credentials/') return ONE_DAY
+  if (url.startsWith('/traffic/summary')) return ONE_HOUR
+  if (url.startsWith('/lightsail/quotas')) return ONE_DAY
   return TEN_MINUTES
 }
 

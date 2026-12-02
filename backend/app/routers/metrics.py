@@ -17,7 +17,7 @@ from app.schemas import (
     RegionTrafficSettingUpdate,
     TrafficSummary,
 )
-from app.services import lightsail as ls
+from app.services import instance_cache, lightsail as ls
 from app.services.collector import sync_user_traffic
 from app.services.traffic import (
     NoCredentialsError,
@@ -41,15 +41,19 @@ def _keys(user: User, credential_id: int | None = None):
 
 
 _LIVE_COUNT_CACHE: dict[tuple[int, str], tuple[float, int | None]] = {}
-_LIVE_COUNT_TTL_SECONDS = 60
+_LIVE_COUNT_TTL_SECONDS = 30 * 60
 
 
 async def _live_instance_count(cred, region: str) -> int | None:
-    """实时统计该地区未终止的实例数；失败返回 None，60 秒内复用结果。"""
+    """实例数优先复用实例列表缓存，保证与列表页一致；无缓存时按地区现查并缓存 30 分钟。"""
+    cached = instance_cache.get("lightsail", cred.user_id, cred.id)
+    if cached is not None:
+        items, _errors = cached
+        return sum(1 for _cid, _label, raw in items if raw.get("region") == region)
     key = (cred.id, region)
-    cached = _LIVE_COUNT_CACHE.get(key)
-    if cached and monotonic() - cached[0] < _LIVE_COUNT_TTL_SECONDS:
-        return cached[1]
+    cached_count = _LIVE_COUNT_CACHE.get(key)
+    if cached_count and monotonic() - cached_count[0] < _LIVE_COUNT_TTL_SECONDS:
+        return cached_count[1]
     try:
         access_key, secret_key = get_credential_keys(cred)
         instances = await asyncio.to_thread(

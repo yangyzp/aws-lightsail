@@ -87,7 +87,8 @@ export default function Ec2InstancesPage() {
     setLoading(true)
     try {
       // 与 Lightsail 列表一致：只请求全部凭证，切换凭证在本地过滤，复用缓存。
-      const res = await cachedGet<Ec2InstanceList>('/ec2/instances', { params: {} }, force)
+      const res = await cachedGet<Ec2InstanceList>('/ec2/instances', { params: force ? { refresh: true } : {} }, force)
+      if (force) clearGetCache('/ec2/instances')
       const all = res.data
       const allItems = all.items || []
       setItems(

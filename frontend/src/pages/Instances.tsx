@@ -24,6 +24,7 @@ import { regionLabel, regionName } from '../utils/region'
 import { Link, useNavigate } from 'react-router-dom'
 import api, {
   cachedGet,
+  clearGetCache,
   CredentialItem,
   CredentialOut,
   Instance,
@@ -125,7 +126,8 @@ export default function InstancesPage() {
     try {
       // 始终请求全部凭证的结果：切换凭证时在本地过滤，可以复用同一份缓存，
       // 避免为「单个凭证」重新扫描所有地区（AWS 实例列表本身不快）。
-      const res = await cachedGet<Instance[]>('/instances', { params: {} }, force)
+      const res = await cachedGet<Instance[]>('/instances', { params: force ? { refresh: true } : {} }, force)
+      if (force) clearGetCache('/instances')
       const all = res.data
       setData(
         filterCred === 'all'

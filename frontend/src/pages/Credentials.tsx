@@ -12,10 +12,11 @@ import {
   Tooltip,
   Typography,
   message,
+
 } from 'antd'
 import { useEffect, useState } from 'react'
 import { regionLabel } from '../utils/region'
-import api, { CredentialItem, CredentialOut, getErrorMessage } from '../api/client'
+import api, { clearGetCache, CredentialItem, CredentialOut, getErrorMessage } from '../api/client'
 import { useAuth } from '../auth/AuthContext'
 import dayjs from 'dayjs'
 
@@ -164,6 +165,7 @@ export default function CredentialsPage() {
                       onClick={async () => {
                         try {
                           const res = await api.post<CredentialOut>(`/credentials/${row.id}/default`)
+                          clearGetCache('/credentials')
                           setItems(res.data.items || [])
                           message.success('已设为默认')
                           await refreshMe()
@@ -180,6 +182,7 @@ export default function CredentialsPage() {
                     onClick={async () => {
                       try {
                         await api.post(`/credentials/${row.id}/validate`)
+                        clearGetCache('/credentials')
                         message.success('校验成功（已同步配额）')
                         void load()
                       } catch (err) {
@@ -204,6 +207,7 @@ export default function CredentialsPage() {
                     onConfirm={async () => {
                       try {
                         await api.delete(`/credentials/${row.id}`)
+                        clearGetCache('/credentials')
                         message.success('已删除')
                         await load()
                         await refreshMe()
@@ -232,6 +236,7 @@ export default function CredentialsPage() {
             setSaving(true)
             try {
               const res = await api.post<CredentialOut>('/credentials', values)
+              clearGetCache('/credentials')
               setItems(res.data.items || [])
               const latest = res.data.items?.[res.data.items.length - 1]
               const tier = latest?.vcpu_tier

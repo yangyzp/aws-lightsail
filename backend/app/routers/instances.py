@@ -20,7 +20,7 @@ from app.schemas import (
     InstanceTraffic,
     OperationResult,
 )
-from app.services import lightsail as ls
+from app.services import instance_cache, lightsail as ls
 from app.services.credits import invalidate_monthly_cost
 from app.services.lifecycle import terminate_instance, track_instance
 from app.services.traffic import (
@@ -37,6 +37,18 @@ router = APIRouter(prefix="/instances", tags=["instances"])
 
 _op_locks: dict[str, Lock] = {}
 _op_locks_guard = Lock()
+
+# 某些区域对当前账号不可用（未开通/分区限制），AWS 返回这些错误。
+# 这类错误是稳定的，不能当成“临时故障”把整份扫描缓存缩短到 5 分钟。
+_REGION_UNAVAILABLE_CODES = {
+    "UnrecognizedClientException",
+    "OptInRequired",
+    "AuthFailure",
+    "SubscriptionRequiredException",
+    "InvalidAction",
+    "UnsupportedRegion",
+    "RegionDisabledException",
+}
 
 
 def _lock_for(user_id: int, credential_id: int, region: str, name: str) -> Lock:
@@ -118,6 +130,7 @@ def _to_out(
 @router.get("", response_model=list[InstanceOut])
 async def list_instances(
     credential_id: int | None = Query(None, description="仅扫描指定凭证；空=全部凭证"),
+    refresh: bool = Query(False, description="绕过实例缓存，强制重新扫描 AWS"),
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> list[InstanceOut]:
@@ -135,6 +148,10 @@ async def list_instances(
     errors: list[str] = []
 
     async def fetch_for_cred(cred) -> tuple[list[tuple[int, str | None, dict]], list[str]]:
+        if not refresh:
+            cached = instance_cache.get("lightsail", user.id, cred.id)
+            if cached is not None:
+                return cached
         local_items: list[tuple[int, str | None, dict]] = []
         local_errors: list[str] = []
         try:
@@ -146,7 +163,7 @@ async def list_instances(
         except Exception as exc:  # noqa: BLE001
             return [], [f"凭证#{cred.id}: {exc}"]
 
-        async def fetch_region(region_name: str) -> tuple[str, list[dict] | str]:
+        async def fetch_region(region_name: str) -> tuple[str, list[dict] | str | None]:
             async with sem:
                 try:
                     items = await asyncio.to_thread(
@@ -154,16 +171,22 @@ async def list_instances(
                     )
                     return region_name, items
                 except ls.LightsailError as exc:
+                    if exc.code in _REGION_UNAVAILABLE_CODES:
+                        return region_name, None
                     return region_name, exc.message
 
         results = await asyncio.gather(*[fetch_region(r["name"]) for r in regions])
         for region_name, payload in results:
+            if payload is None:
+                continue
             if isinstance(payload, str):
                 local_errors.append(f"凭证#{cred.id}/{region_name}: {payload}")
                 continue
             for raw in payload:
                 local_items.append((cred.id, cred.account_label, raw))
-        return local_items, local_errors
+        result = (local_items, local_errors)
+        instance_cache.put("lightsail", user.id, cred.id, result, bool(local_errors))
+        return result
 
     gathered = await asyncio.gather(*[fetch_for_cred(c) for c in creds])
     for items, errs in gathered:
@@ -269,6 +292,7 @@ async def create_instance(
         )
         db.commit()
         invalidate_monthly_cost(user.id)
+        instance_cache.invalidate_user("lightsail", user.id)
         return CreateInstanceResponse(
             name=result["name"],
             region=result["region"],
@@ -336,6 +360,7 @@ async def _simple_op(
         msg = f"{labels.get(action, action)}请求已提交，状态稍后刷新"
         _log(db, user.id, action, region, name, "success", msg)
         db.commit()
+        instance_cache.invalidate_user("lightsail", user.id)
         return OperationResult(message=msg, region=region, name=name)
     except ls.LightsailError as exc:
         _log(db, user.id, action, region, name, "error", exc.message)
@@ -369,6 +394,7 @@ async def change_ip(
             f"{result.get('old_ip')} -> {result.get('new_ip')} (cred=#{cred.id})",
         )
         db.commit()
+        instance_cache.invalidate_user("lightsail", user.id)
         return ChangeIpResponse(**result)
     except ls.LightsailError as exc:
         status = 409 if exc.code == "Pending" else 400
@@ -409,6 +435,7 @@ async def delete_instance(
         _log(db, user.id, "delete_instance", region, name, "success", result.get("message"))
         db.commit()
         invalidate_monthly_cost(user.id)
+        instance_cache.invalidate_user("lightsail", user.id)
         return OperationResult(message=result.get("message") or "已删除", region=region, name=name)
     except ls.LightsailError as exc:
         _log(db, user.id, "delete_instance", region, name, "error", exc.message)

@@ -10,7 +10,7 @@ from app.models import AwsCredential, InstanceSetting, TrafficUsage, User
 from app.security import decrypt_secret
 from app.services import lightsail as ls
 
-_FREE_CACHE_TTL_SECONDS = 600
+_FREE_CACHE_TTL_SECONDS = 3600
 _free_cache: dict[tuple[int, int | None], tuple[datetime, dict[tuple[int, str], dict[str, float]]]] = {}
 _free_cache_lock = Lock()
 

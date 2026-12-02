@@ -11,6 +11,7 @@
 - **添加抵扣券**：在「服务抵扣券」页的「添加抵扣券」弹窗里只需选择 AWS 账号并粘贴抵扣券代码，金额、到期时间和适用服务由 AWS 券自身决定，无需手工填写（需 `billing:RedeemCredits`），添加后自动同步券列表
 - **EC2 实例管理**：跨账号所有已启用区域查看 EC2 实例（名称、状态、规格、公私网 IP、可用区、平台、启动时间），并支持一键终止（删除）实例（只读 + 删除，不提供创建/启停）
 - **Lightsail 实例配额（vCPU）**：Lightsail 实例页可展开「实例配额」表，只显示当前已有实例的区域，按区域显示 Service Quotas 的 Instances 配额（单位 vCPU）、已用、剩余与使用率；配额缓存 30 天，可点「刷新配额」单独更新，实例列表的「刷新」不会重查配额；可对可调整区域直接「申请提额」并查看 AWS 审批状态
+- **缓存策略**：实例元数据由后端缓存 24 小时（开通/删除/开关机/重启/换 IP 后失效，自动关机或发现实例被删除时也会失效），实例列表前端缓存 60 分钟；流量汇总前端与免费额度后端缓存 60 分钟（与采集间隔一致）；凭证、EC2 缓存 24 小时，配额前端缓存 24 小时、后端 30 天；手动「刷新」/「立即同步」会强制绕过缓存
 - 开通实例：地区 / 套餐 / 系统镜像（Ubuntu、Debian、Windows 等）/ 名称 / **自定义密码** / **默认开放全部防火墙端口** / 自动静态 IP / 选择凭证
 - 开机、关机、重启
 - **一键换 IP**（分配新静态 IP → 解绑旧 IP → 绑定新 IP → 释放旧 IP）
@@ -156,7 +157,7 @@ Vite 已将 `/api` 代理到 `http://127.0.0.1:8000`。
 | PUT/DELETE | `/api/credentials/{id}` | 更新 / 删除指定凭证 |
 | POST | `/api/credentials/{id}/default` | 设为默认凭证 |
 | GET | `/api/catalog/regions?credential_id=` | 区域（可指定凭证） |
-| GET | `/api/instances?credential_id=` | 跨区实例列表（空=全部凭证） |
+| GET | `/api/instances?credential_id=&refresh=` | 跨区实例列表（空=全部凭证；`refresh=true` 跳过实例元数据缓存，强制重扫 AWS） |
 | POST | `/api/instances` | 创建（body 可带 credential_id） |
 | POST | `/api/instances/{region}/{name}/start\|stop\|reboot\|change-ip?credential_id=` | 生命周期 |
 | PATCH | `/api/instances/{region}/{name}/settings` | 限额 / **auto_stop_on_limit** / 备注 |
@@ -164,7 +165,7 @@ Vite 已将 `/api` 代理到 `http://127.0.0.1:8000`。
 | GET | `/api/lightsail/quotas?credential_id=&regions=&refresh=` | 指定区域（逗号分隔，空=全部）的 Lightsail Instances 配额（单位 vCPU；`refresh=true` 跳过 30 天缓存） |
 | GET | `/api/lightsail/quotas/requests?credential_id=&regions=` | 各区域最近的配额提额申请状态 |
 | POST | `/api/lightsail/quotas/request` | 提交配额提升申请（body：`credential_id`、`region`、`desired_value`） |
-| GET | `/api/ec2/instances?credential_id=` | 跨区 EC2 实例列表（空=全部凭证） |
+| GET | `/api/ec2/instances?credential_id=&refresh=` | 跨区 EC2 实例列表（空=全部凭证；`refresh=true` 跳过缓存） |
 | DELETE | `/api/ec2/instances/{region}/{instance_id}?credential_id=` | 终止（删除）EC2 实例 |
 | GET | `/api/credentials/credits?credential_id=&refresh=` | 抵扣券列表（含截至上次结算已用/当前剩余/预计剩余/预计月费用；`refresh=true` 强制重算预计费用） |
 | POST | `/api/credentials/credits` | 手动新增抵扣券 |

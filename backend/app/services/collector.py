@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 from app.config import get_settings
 from app.database import SessionLocal
 from app.models import AwsCredential, OperationLog, RegionTrafficSetting, TrafficUsage, User
-from app.services import lightsail as ls
+from app.services import instance_cache, lightsail as ls
 from app.services.credits import invalidate_monthly_cost
 from app.services.lifecycle import close_missing, track_instance
 from app.services.traffic import (
@@ -22,6 +22,7 @@ from app.services.traffic import (
     effective_limit_gb,
     get_credential_keys,
     get_setting,
+    invalidate_free_traffic_cache,
     month_start_utc,
     upsert_traffic,
 )
@@ -73,6 +74,7 @@ def _sync_credential(db: Session, user: User, cred: AwsCredential) -> int:
     start = month_start_utc(now)
     ym = current_year_month(now)
     count = 0
+    instance_changed = False
 
     for r in regions:
         region = r["name"]
@@ -130,6 +132,7 @@ def _sync_credential(db: Session, user: User, cred: AwsCredential) -> int:
                 ):
                     try:
                         ls.stop_instance(ak, sk, region, name)
+                        instance_changed = True
                         db.add(
                             OperationLog(
                                 user_id=user.id,
@@ -180,7 +183,7 @@ def _sync_credential(db: Session, user: User, cred: AwsCredential) -> int:
                 )
 
         # 本次列实例成功但没再出现的实例视为已删除，记录终止时间供费用估算。
-        close_missing(
+        closed = close_missing(
             db,
             user_id=user.id,
             credential_id=cred.id,
@@ -188,6 +191,12 @@ def _sync_credential(db: Session, user: User, cred: AwsCredential) -> int:
             seen_names=seen_names,
             now=now,
         )
+        if closed:
+            instance_changed = True
+    # 只有状态确实变化（自动关机/外部删除）才清实例缓存；
+    # 外部新建实例由「刷新」按钮主动重扫，避免每小时把所有用户的缓存都清掉。
+    if instance_changed:
+        instance_cache.invalidate_user("lightsail", user.id)
     return count
 
 
@@ -276,6 +285,7 @@ def sync_user_traffic(db: Session, user: User) -> int:
     _enforce_region_limits(db, user)
     # 生命周期/实例集合可能变化，清掉预计费用缓存，下次读取按最新片段重算。
     invalidate_monthly_cost(user.id)
+    invalidate_free_traffic_cache(user.id)
     db.commit()
     return total
 

@@ -13,7 +13,7 @@ from app.database import get_db
 from app.deps import get_current_user
 from app.models import OperationLog, User
 from app.schemas import Ec2InstanceListOut, Ec2InstanceOut, OperationResult
-from app.services import ec2
+from app.services import ec2, instance_cache
 from app.services.traffic import NoCredentialsError, get_user_aws_keys_and_cred
 
 logger = logging.getLogger(__name__)
@@ -84,6 +84,7 @@ def _regions_for(credential_id: int, access_key_id: str, secret_access_key: str)
 @router.get("/instances", response_model=Ec2InstanceListOut)
 async def list_ec2_instances(
     credential_id: int | None = Query(None, description="仅扫描指定凭证；空=全部凭证"),
+    refresh: bool = Query(False, description="绕过实例缓存，强制重新扫描 AWS"),
     user: User = Depends(get_current_user),
 ) -> Ec2InstanceListOut:
     if not user.credentials:
@@ -101,6 +102,10 @@ async def list_ec2_instances(
     scanned = 0
 
     async def fetch_for_cred(cred) -> tuple[list[tuple[int, str | None, dict]], list[str], int]:
+        if not refresh:
+            cached = instance_cache.get("ec2", user.id, cred.id)
+            if cached is not None:
+                return cached
         try:
             ak, sk, _ = get_user_aws_keys_and_cred(user, cred.id)
             regions = await asyncio.to_thread(_regions_for, cred.id, ak, sk)
@@ -138,7 +143,9 @@ async def list_ec2_instances(
                 local_errors.append(f"凭证#{cred.id}/{region_names[0]}: {message}")
             else:
                 local_errors.append(f"凭证#{cred.id}/{len(region_names)} 个区域: {message}")
-        return local_items, local_errors, len(regions)
+        payload = (local_items, local_errors, len(regions))
+        instance_cache.put("ec2", user.id, cred.id, payload, bool(local_errors))
+        return payload
 
     results = await asyncio.gather(*(fetch_for_cred(c) for c in creds))
     for local_items, local_errors, region_count in results:
@@ -182,6 +189,7 @@ async def terminate_ec2_instance(
         message = result.get("message") or "终止请求已提交"
         _log(db, user.id, "delete_ec2_instance", region, instance_id, "success", message)
         db.commit()
+        instance_cache.invalidate_user("ec2", user.id)
         return OperationResult(message=message, region=region, name=instance_id)
     except ec2.Ec2Error as exc:
         _log(db, user.id, "delete_ec2_instance", region, instance_id, "error", exc.message)
