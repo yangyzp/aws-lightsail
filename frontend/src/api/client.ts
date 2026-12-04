@@ -250,6 +250,18 @@ export interface TrafficSummary {
     live_instance_count?: number | null
     free_gb: number
     projected_free_gb: number
+    projected_used_gb: number
+    projected_remaining_gb: number
+  }[]
+  region_forecast: {
+    region: string
+    account_count: number
+    instance_count: number
+    live_instance_count?: number | null
+    projected_free_gb: number
+    total_gb: number
+    projected_used_gb: number
+    projected_remaining_gb: number
   }[]
   free_gb: number
   projected_free_gb: number

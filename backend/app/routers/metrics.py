@@ -66,6 +66,63 @@ async def _live_instance_count(cred, region: str) -> int | None:
     return count
 
 
+def _month_elapsed_ratio(now: datetime | None = None) -> float:
+    """本月已过时间占比，至少按 1 天算，避免月初刚过零点把预测放大得离谱。"""
+    now = now or datetime.now(timezone.utc)
+    month_start = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    if month_start.month == 12:
+        next_month = month_start.replace(year=month_start.year + 1, month=1)
+    else:
+        next_month = month_start.replace(month=month_start.month + 1)
+    elapsed = max((now - month_start).total_seconds(), 24 * 60 * 60)
+    total = (next_month - month_start).total_seconds()
+    return min(1.0, elapsed / total)
+
+
+def _attach_traffic_forecast(rows: list[dict], ratio: float) -> list[dict]:
+    """按本月平均速度外推每行，并生成跨账号的同区域汇总。"""
+    for row in rows:
+        projected_used = round(float(row.get("total_gb") or 0) / ratio, 2)
+        row["projected_used_gb"] = projected_used
+        row["projected_remaining_gb"] = round(
+            float(row.get("projected_free_gb") or 0) - projected_used, 2
+        )
+
+    aggregated: dict[str, dict] = {}
+    for row in rows:
+        item = aggregated.setdefault(
+            row["region"],
+            {
+                "region": row["region"],
+                "account_count": 0,
+                "instance_count": 0,
+                "live_instance_count": None,
+                "projected_free_gb": 0.0,
+                "total_gb": 0.0,
+            },
+        )
+        item["account_count"] += 1
+        item["instance_count"] += int(row.get("instance_count") or 0)
+        if row.get("live_instance_count") is not None:
+            item["live_instance_count"] = (
+                item["live_instance_count"] or 0
+            ) + int(row["live_instance_count"])
+        item["projected_free_gb"] += float(row.get("projected_free_gb") or 0)
+        item["total_gb"] += float(row.get("total_gb") or 0)
+
+    forecast = []
+    for item in aggregated.values():
+        item["projected_free_gb"] = round(item["projected_free_gb"], 2)
+        item["total_gb"] = round(item["total_gb"], 2)
+        item["projected_used_gb"] = round(item["total_gb"] / ratio, 2)
+        item["projected_remaining_gb"] = round(
+            item["projected_free_gb"] - item["projected_used_gb"], 2
+        )
+        forecast.append(item)
+    forecast.sort(key=lambda x: x["region"])
+    return forecast
+
+
 @router.get("/traffic/summary", response_model=TrafficSummary)
 async def traffic_summary(
     credential_id: int | None = Query(None),
@@ -115,6 +172,9 @@ async def traffic_summary(
     data["free_gb"] = round(sum(q["free_gb"] for q in free_by_region.values()), 2)
     data["projected_free_gb"] = round(
         sum(q["projected_free_gb"] for q in free_by_region.values()), 2
+    )
+    data["region_forecast"] = _attach_traffic_forecast(
+        data["by_region"], _month_elapsed_ratio()
     )
     return TrafficSummary(**data)
 

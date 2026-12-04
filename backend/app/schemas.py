@@ -341,12 +341,26 @@ class TrafficRegionRow(BaseModel):
     live_instance_count: int | None = None
     free_gb: float = 0
     projected_free_gb: float = 0
+    projected_used_gb: float = 0
+    projected_remaining_gb: float = 0
+
+
+class TrafficRegionForecast(BaseModel):
+    region: str
+    account_count: int
+    instance_count: int
+    live_instance_count: int | None = None
+    projected_free_gb: float
+    total_gb: float
+    projected_used_gb: float
+    projected_remaining_gb: float
 
 
 class TrafficSummary(BaseModel):
     year_month: str
     instances: list[TrafficInstanceRow]
     by_region: list[TrafficRegionRow]
+    region_forecast: list[TrafficRegionForecast] = []
     free_gb: float = 0
     projected_free_gb: float = 0
     note: str = "流量基于 Lightsail NetworkIn/NetworkOut 指标估算，与账单可能存在差异"

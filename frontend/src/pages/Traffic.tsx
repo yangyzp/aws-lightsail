@@ -117,7 +117,7 @@ export default function TrafficPage() {
         message={data?.note || '流量基于 Lightsail 指标估算，与账单可能存在差异'}
         description={
           <>
-            统计月份（UTC）：{data?.year_month || '-'}。默认仅告警；仅当实例勾选「超限自动关机」时才会 stop。
+            统计月份（UTC）：{data?.year_month || '-'}。免费额度与预计剩余均按 UTC 自然月外推（北京时间每月 1 日 08:00 起算）。默认仅告警；仅当实例勾选「超限自动关机」时才会 stop。
             {autoStopCount > 0 ? ` 当前有 ${autoStopCount} 台超限且已开启自动关机。` : ''}
           </>
         }
@@ -197,9 +197,25 @@ export default function TrafficPage() {
               render: (v: number) => <b>{v}</b>,
             },
             {
-              title: '总流量 (GB)',
+              title: (
+                <Tooltip title="本月已累计的 NetworkIn + NetworkOut">
+                  <span>已用流量 (GB)</span>
+                </Tooltip>
+              ),
               dataIndex: 'total_gb',
               render: (v: number) => <b>{v}</b>,
+            },
+            {
+              title: (
+                <Tooltip title="按 UTC 自然月外推（北京时间每月 1 日 08:00 起算）：用本月平均速度推算月底用量，再与预计月底免费额度相减；负数表示按当前速度会超标">
+                  <span>预计月底剩余流量 (GB)</span>
+                </Tooltip>
+              ),
+              dataIndex: 'projected_remaining_gb',
+              width: 190,
+              render: (v: number) => (
+                <b style={{ color: v < 0 ? '#cf1322' : undefined }}>{v}</b>
+              ),
             },
             {
               title: '限额策略',
@@ -231,6 +247,62 @@ export default function TrafficPage() {
                 >
                   限额
                 </Button>
+              ),
+            },
+          ]}
+        />
+      </Card>
+
+      <Card
+        style={{ marginTop: 16 }}
+        title={
+          <Tooltip title="把同一地区不同 AWS 账号的流量和免费额度合并，再按本月平均速度外推到月底">
+            <span>流量预估表（同区域跨账号汇总）</span>
+          </Tooltip>
+        }
+      >
+        <Table
+          rowKey="region"
+          loading={loading}
+          dataSource={data?.region_forecast || []}
+          pagination={false}
+          columns={[
+            {
+              title: '地区',
+              dataIndex: 'region',
+              width: 220,
+              render: (v: string, row) => (
+                <Tooltip title={`${row.account_count} 个 AWS 账号合并计算`}>
+                  <span style={{ whiteSpace: 'nowrap' }}>{regionLabel(v)}</span>
+                </Tooltip>
+              ),
+            },
+            {
+              title: '现存实例数',
+              dataIndex: 'live_instance_count',
+              width: 110,
+              render: (v: number | null | undefined) => (v == null ? '-' : v),
+            },
+            {
+              title: '预计月底免费流量 (GB)',
+              dataIndex: 'projected_free_gb',
+              render: (v: number) => <b>{v}</b>,
+            },
+            {
+              title: '已用流量 (GB)',
+              dataIndex: 'total_gb',
+              render: (v: number) => <b>{v}</b>,
+            },
+            {
+              title: (
+                <Tooltip title="按 UTC 自然月外推（北京时间每月 1 日 08:00 起算）：把同一地区各账号的已用与额度合并后，按本月平均速度推算月底用量，再与合并额度相减；负数表示按当前速度会超标">
+                  <span>预计月底剩余流量 (GB)</span>
+                </Tooltip>
+              ),
+              dataIndex: 'projected_remaining_gb',
+              width: 200,
+              render: (v: number) => (
+                <b style={{ color: v < 0 ? '#cf1322' : undefined }}>{v}</b>
               ),
             },
           ]}
